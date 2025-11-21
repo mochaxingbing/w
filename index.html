@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CHAOS UNIVERSE | PARTICLE SYSTEM</title>
+    <style>
+        /* --- 基础样式 --- */
+        body { margin: 0; overflow: hidden; background-color: #000; font-family: 'Courier New', Courier, monospace; }
+        canvas { display: block; }
+
+        /* --- 全息 UI 样式 --- */
+        #ui-layer {
+            position: absolute;
+            top: 0; left: 0; width: 100%; height: 100%;
+            pointer-events: none; /* 让鼠标事件穿透到 Canvas */
+            box-sizing: border-box;
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            color: #0ff;
+            text-shadow: 0 0 10px #0ff;
+            z-index: 10;
+        }
+
+        /* 顶部面板 */
+        .header-panel {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            border-bottom: 1px solid rgba(0, 255, 255, 0.3);
+            padding-bottom: 10px;
+            background: linear-gradient(90deg, transparent 0%, rgba(0, 255, 255, 0.1) 50%, transparent 100%);
+        }
+        .title-block h1 { margin: 0; font-size: 24px; letter-spacing: 4px; text-transform: uppercase; }
+        .title-block p { margin: 5px 0 0 0; font-size: 12px; opacity: 0.7; }
+
+        /* 数据监控面板 */
+        .stats-box {
+            text-align: right;
+            font-size: 12px;
+            line-height: 1.5;
+        }
+        .stat-row span { font-weight: bold; color: #fff; }
+
+        /* 底部控制栏 */
+        .control-panel {
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            position: relative;
+            padding-top: 20px;
+            border-top: 1px solid rgba(0, 255, 255, 0.3);
+        }
+
+        /* 全息按钮 */
+        #switch-btn {
+            pointer-events: auto;
+            background: rgba(0, 20, 40, 0.8);
+            border: 1px solid #0ff;
+            color: #0ff;
+            padding: 15px 40px;
+            font-family: inherit;
+            font-size: 16px;
+            font-weight: bold;
+            cursor: pointer;
+            letter-spacing: 2px;
+            transition: all 0.3s;
+            position: relative;
+            overflow: hidden;
+            text-transform: uppercase;
+            box-shadow: 0 0 15px rgba(0, 255, 255, 0.2);
+        }
+        #switch-btn:hover {
+            background: rgba(0, 255, 255, 0.2);
+            box-shadow: 0 0 25px rgba(0, 255, 255, 0.6);
+            transform: scale(1.05);
+        }
+        #switch-btn::before {
+            content: '';
+            position: absolute;
+            top: 0; left: -100%;
+            width: 100%; height: 100%;
+            background: linear-gradient(90deg, transparent, rgba(0, 255, 255, 0.5), transparent);
+            animation: scan 3s infinite;
+        }
+
+        /* 状态指示器 */
+        .status-indicator {
+            position: absolute;
+            right: 20px; bottom: 20px;
+            display: flex;
+            gap: 10px;
+        }
+        .mode-label {
+            font-size: 10px;
+            padding: 2px 8px;
+            border: 1px solid rgba(0, 255, 255, 0.3);
+            opacity: 0.5;
+            transition: opacity 0.3s, background 0.3s;
+        }
+        .mode-label.active {
+            opacity: 1;
+            background: rgba(0, 255, 255, 0.2);
+            box-shadow: 0 0 8px #0ff;
+        }
+
+        @keyframes scan {
+            0% { left: -100%; }
+            100% { left: 200%; }
+        }
+
+        /* 加载遮罩 */
+        #loader {
+            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+            background: #000;
+            display: flex; justify-content: center; align-items: center;
+            z-index: 100; color: #0ff; font-size: 20px;
+            transition: opacity 1s;
+        }
+    </style>
+    <script type="importmap">
+        {
+            "imports": {
+                "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+                "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+            }
+        }
+    </script>
+</head>
+<body>
+
+    <div id="ui-layer">
+        <div class="header-panel">
+            <div class="title-block">
+                <h1>Hyper-Chaos System</h1>
+                <p>SECTOR 7G // PARTICLE SIMULATION // v2.0</p>
+            </div>
+            <div class="stats-box">
+                <div class="stat-row">FPS: <span id="fps-counter">60</span></div>
+                <div class="stat-row">PARTICLES: <span>20,000</span></div>
+                <div class="stat-row">AUDIO: <span id="audio-status">OFFLINE</span></div>
+            </div>
+        </div>
+        
+        <div class="control-panel">
+            <button id="switch-btn">INITIATE SWITCH</button>
+            <div class="status-indicator">
+                <div class="mode-label active" id="lbl-fractal">FRACTAL</div>
+                <div class="mode-label" id="lbl-mobius">MÖBIUS</div>
+                <div class="mode-label" id="lbl-penrose">PENROSE</div>
+                <div class="mode-label" id="lbl-heart">CARDIOID</div>
+            </div>
+        </div>
+    </div>
+
+    <audio id="bg-music" loop>
+        <source src="M500002a1bFU1UooiR.mp3" type="audio/mp3">
+    </audio>
+
+    <div id="loader">SYSTEM INITIALIZING...</div>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+        import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
+        import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
+        import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
+        import { AfterimagePass } from 'three/addons/postprocessing/AfterimagePass.js';
+
+        // --- 全局配置 ---
+        const PARTICLE_COUNT = 20000;
+        const MODES = ['fractal', 'mobius', 'penrose', 'heart'];
+        let currentModeIndex = 0;
+        
+        // --- 场景初始化 ---
+        const scene = new THREE.Scene();
+        scene.fog = new THREE.FogExp2(0x000000, 0.02);
+
+        const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000);
+        camera.position.z = 40;
+        camera.position.y = 10;
+
+        const renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: "high-performance" });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        // --- 几何数据生成器 ---
+
+        // 1. 谢尔宾斯基四面体 (分形) - 混沌游戏算法
+        function getFractalPoints(count) {
+            const points = new Float32Array(count * 3);
+            // 四面体顶点
+            const vertices = [
+                new THREE.Vector3(10, 10, 10),
+                new THREE.Vector3(-10, -10, 10),
+                new THREE.Vector3(-10, 10, -10),
+                new THREE.Vector3(10, -10, -10)
+            ];
+            let currentPoint = new THREE.Vector3(0, 0, 0);
+            
+            for(let i = 0; i < count; i++) {
+                const target = vertices[Math.floor(Math.random() * 4)];
+                currentPoint.lerp(target, 0.5); // 移动一半距离
+                points[i*3] = currentPoint.x;
+                points[i*3+1] = currentPoint.y;
+                points[i*3+2] = currentPoint.z;
+            }
+            return points;
+        }
+
+        // 2. 莫比乌斯带
+        function getMobiusPoints(count) {
+            const points = new Float32Array(count * 3);
+            for(let i = 0; i < count; i++) {
+                const u = Math.random() * Math.PI * 2;
+                const v = (Math.random() * 2) - 1; // Width -1 to 1
+                const radius = 12; 
+                
+                // 莫比乌斯参数方程
+                const x = (radius + v/2 * Math.cos(u/2)) * Math.cos(u);
+                const y = (radius + v/2 * Math.cos(u/2)) * Math.sin(u);
+                const z = v/2 * Math.sin(u/2);
+                
+                points[i*3] = x;
+                points[i*3+1] = y;
+                points[i*3+2] = z * 4; // 拉伸Z轴增加立体感
+            }
+            return points;
+        }
+
+        // 3. 彭罗斯三角 (粒子错觉版)
+        // 生成三段不在同一深度的长方体粒子群，在特定角度看连接在一起
+        function getPenrosePoints(count) {
+            const points = new Float32Array(count * 3);
+            const segmentCount = Math.floor(count / 3);
+            const thickness = 2.0;
+            const length = 20.0;
+            const halfLen = length / 2;
+
+            // 辅助函数：随机点在长方体内
+            const setPoint = (idx, cx, cy, cz, sx, sy, sz) => {
+                points[idx*3] = cx + (Math.random() - 0.5) * sx;
+                points[idx*3+1] = cy + (Math.random() - 0.5) * sy;
+                points[idx*3+2] = cz + (Math.random() - 0.5) * sz;
+            };
+
+            let idx = 0;
+            // 底部横条 (正常深度)
+            for(let i=0; i<segmentCount; i++) {
+                setPoint(idx++, 0, -halfLen * 0.5, 0, length, thickness, thickness);
+            }
+            // 右侧竖条 (向后深度偏移，制造断层)
+            // 视觉上连接底部右端 (halfLen, -halfLen/2) 到 顶部 (0, halfLen)
+            // 实际坐标错位
+            for(let i=0; i<segmentCount; i++) {
+                 // 旋转一定角度模拟三角形的右边
+                 const t = Math.random();
+                 const x = THREE.MathUtils.lerp(halfLen, 0, t);
+                 const y = THREE.MathUtils.lerp(-halfLen*0.5, halfLen, t);
+                 const z = THREE.MathUtils.lerp(0, -10, t); // 深度向后走
+                 
+                 points[idx*3] = x + (Math.random()-0.5)*thickness;
+                 points[idx*3+1] = y + (Math.random()-0.5)*thickness;
+                 points[idx*3+2] = z + (Math.random()-0.5)*thickness;
+            }
+            // 左侧竖条 (向前深度偏移，制造断层)
+            for(let i=0; i<count - (segmentCount*2); i++) {
+                 const t = Math.random();
+                 const x = THREE.MathUtils.lerp(0, -halfLen, t);
+                 const y = THREE.MathUtils.lerp(halfLen, -halfLen*0.5, t);
+                 const z = THREE.MathUtils.lerp(-10, 0, t); // 从后往前接
+                 
+                 points[idx*3] = x + (Math.random()-0.5)*thickness;
+                 points[idx*3+1] = y + (Math.random()-0.5)*thickness;
+                 points[idx*3+2] = z + (Math.random()-0.5)*thickness;
+            }
+            return points;
+        }
+
+        // 4. 笛卡尔心形 (3D)
+        function getHeartPoints(count) {
+            const points = new Float32Array(count * 3);
+            let idx = 0;
+            while(idx < count) {
+                // 拒绝采样法填充心形体积
+                const x = (Math.random() * 4) - 2;
+                const y = (Math.random() * 4) - 2;
+                const z = (Math.random() * 4) - 2;
+
+                // 心形方程: (x^2 + 9/4y^2 + z^2 - 1)^3 - x^2*z^3 - 9/80*y^2*z^3 < 0
+                const a = x*x + (9/4)*y*y + z*z - 1;
+                if (a*a*a - x*x*z*z*z - (9/80)*y*y*z*z*z < 0) {
+                    const scale = 8;
+                    points[idx*3] = x * scale;
+                    points[idx*3+1] = z * scale + 2; // 交换Y/Z轴让其立起来，并微调高度
+                    points[idx*3+2] = y * scale;
+                    idx++;
+                }
+            }
+            return points;
+        }
+
+        // --- 粒子系统构建 ---
+        const geometry = new THREE.BufferGeometry();
+        
+        // 生成所有形态的数据
+        const posFractal = getFractalPoints(PARTICLE_COUNT);
+        const posMobius = getMobiusPoints(PARTICLE_COUNT);
+        const posPenrose = getPenrosePoints(PARTICLE_COUNT);
+        const posHeart = getHeartPoints(PARTICLE_COUNT);
+
+        // 设置 Attribute
+        // position 是当前渲染位置
+        geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(posFractal), 3)); 
+        
+        // targetPosition 是目标位置，用于Shader插值
+        // 初始化时目标就是自身
+        geometry.setAttribute('targetPosition', new THREE.BufferAttribute(new Float32Array(posFractal), 3));
+        
+        // 颜色/大小随机因子
+        const randoms = new Float32Array(PARTICLE_COUNT);
+        for(let i=0; i<PARTICLE_COUNT; i++) randoms[i] = Math.random();
+        geometry.setAttribute('aRandom', new THREE.BufferAttribute(randoms, 1));
+
+        // 自定义着色器材质
+        const material = new THREE.ShaderMaterial({
+            uniforms: {
+                uTime: { value: 0 },
+                uMix: { value: 0.0 }, // 0 = 使用 position, 1 = 使用 targetPosition
+                uColor1: { value: new THREE.Color(0x00ffff) }, // 青色
+                uColor2: { value: new THREE.Color(0xff00ff) }, // 紫红色
+                uSize: { value: 4.0 * window.devicePixelRatio }
+            },
+            vertexShader: `
+                uniform float uTime;
+                uniform float uMix;
+                uniform float uSize;
+                attribute vec3 targetPosition;
+                attribute float aRandom;
+                varying float vAlpha;
+                varying vec3 vColor;
+                uniform vec3 uColor1;
+                uniform vec3 uColor2;
+
+                // 简单的噪声函数
+                float noise(float t) {
+                    return sin(t) * 0.5 + 0.5;
+                }
+
+                void main() {
+                    // 混合当前位置和目标位置
+                    vec3 pos = mix(position, targetPosition, uMix);
+                    
+                    // 添加一些基于噪声的漂浮动效
+                    float offset = aRandom * 100.0;
+                    pos.x += sin(uTime * 0.5 + offset) * 0.2;
+                    pos.y += cos(uTime * 0.3 + offset) * 0.2;
+                    pos.z += sin(uTime * 0.7 + offset) * 0.2;
+
+                    vec4 mvPosition = modelViewMatrix * vec4(pos, 1.0);
+                    gl_Position = projectionMatrix * mvPosition;
+
+                    // 大小随深度衰减
+                    gl_PointSize = uSize * (30.0 / -mvPosition.z);
+                    
+                    // 颜色随状态混合
+                    vColor = mix(uColor1, uColor2, uMix + sin(uTime + aRandom)*0.2);
+                    
+                    // 边缘淡出
+                    vAlpha = 1.0;
+                }
+            `,
+            fragmentShader: `
+                varying float vAlpha;
+                varying vec3 vColor;
+                
+                void main() {
+                    // 绘制圆形粒子
+                    vec2 xy = gl_PointCoord.xy - vec2(0.5);
+                    float ll = length(xy);
+                    if(ll > 0.5) discard;
+
+                    // 辉光中心亮，边缘暗
+                    float strength = (0.5 - ll) * 2.0;
+                    strength = pow(strength, 1.5);
+
+                    gl_FragColor = vec4(vColor, strength * vAlpha);
+                }
+            `,
+            transparent: true,
+            depthWrite: false,
+            blending: THREE.AdditiveBlending
+        });
+
+        const particles = new THREE.Points(geometry, material);
+        scene.add(particles);
+
+        // --- 后处理 (辉光 + 拖尾) ---
+        const renderScene = new RenderPass(scene, camera);
+        
+        // 辉光参数
+        const bloomPass = new UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+        bloomPass.threshold = 0.1;
+        bloomPass.strength = 1.2; // 辉光强度
+        bloomPass.radius = 0.5;
+
+        // 拖尾参数
+        const afterimagePass = new AfterimagePass();
+        afterimagePass.uniforms['damp'].value = 0.85; // 值越高拖尾越长
+
+        const composer = new EffectComposer(renderer);
+        composer.addPass(renderScene);
+        composer.addPass(afterimagePass);
+        composer.addPass(bloomPass);
+
+        // --- 交互控制 ---
+        const controls = new OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.autoRotate = true;
+        controls.autoRotateSpeed = 1.0;
+
+        // 状态切换逻辑
+        const shapeData = [posFractal, posMobius, posPenrose, posHeart];
+        
+        // 动画变量
+        let isTransitioning = false;
+        let transitionStartTime = 0;
+        const transitionDuration = 2000; // 2秒变换时间
+
+        function switchShape() {
+            if(isTransitioning) return;
+
+            const oldMode = currentModeIndex;
+            currentModeIndex = (currentModeIndex + 1) % 4;
+            const newMode = currentModeIndex;
+
+            // UI 更新
+            document.querySelectorAll('.mode-label').forEach((el, idx) => {
+                el.classList.toggle('active', idx === newMode);
+            });
+
+            // 1. 将当前的几何体位置(attribute)锁定为"起始状态"
+            //    注意：因为我们上次变换完后，uMix是1.0，视觉上已经是targetPosition了。
+            //    为了开始新的混合，我们需要把当前的targetPosition数据复制到position里，
+            //    然后把新的形状数据放入targetPosition，最后重置uMix为0并动画到1。
+            
+            const posAttr = geometry.attributes.position;
+            const targetAttr = geometry.attributes.targetPosition;
+            const currentArray = targetAttr.array; // 这是当前展示的形状
+            
+            // 复制 target -> position
+            posAttr.array.set(currentArray);
+            posAttr.needsUpdate = true;
+
+            // 加载新形状 -> target
+            targetAttr.array.set(shapeData[newMode]);
+            targetAttr.needsUpdate = true;
+
+            // 重置 Shader Uniform
+            material.uniforms.uMix.value = 0.0;
+            
+            // 开始动画
+            isTransitioning = true;
+            transitionStartTime = performance.now();
+            
+            // 触发音效 (如果可能)
+            // playSoundEffect();
+        }
+
+        document.getElementById('switch-btn').addEventListener('click', () => {
+            switchShape();
+            // 尝试播放音乐
+            const music = document.getElementById('bg-music');
+            if(music.paused) {
+                music.play().then(() => {
+                    document.getElementById('audio-status').textContent = "ONLINE // TRACKING";
+                    document.getElementById('audio-status').style.color = "#0f0";
+                }).catch(e => console.log("Audio autoplay blocked"));
+            }
+        });
+
+        // --- 动画循环 ---
+        const fpsCounter = document.getElementById('fps-counter');
+        let lastFrameTime = performance.now();
+        let frameCount = 0;
+        let lastFpsUpdate = 0;
+
+        function animate() {
+            requestAnimationFrame(animate);
+
+            const time = performance.now();
+            const dt = time - lastFrameTime;
+            lastFrameTime = time;
+
+            // FPS 计算
+            frameCount++;
+            if (time - lastFpsUpdate >= 1000) {
+                fpsCounter.textContent = frameCount;
+                frameCount = 0;
+                lastFpsUpdate = time;
+            }
+
+            // 更新 Shader 时间
+            material.uniforms.uTime.value = time * 0.001;
+
+            // 处理形状变换插值
+            if (isTransitioning) {
+                const elapsed = time - transitionStartTime;
+                let progress = elapsed / transitionDuration;
+                
+                // 使用缓动函数 easeInOutCubic
+                progress = progress < 0.5 ? 4 * progress * progress * progress : 1 - Math.pow(-2 * progress + 2, 3) / 2;
+
+                if (progress >= 1.0) {
+                    progress = 1.0;
+                    isTransitioning = false;
+                }
+                material.uniforms.uMix.value = progress;
+            }
+
+            controls.update();
+            
+            // 渲染使用 Composer (辉光+拖尾)
+            composer.render();
+        }
+
+        // --- 窗口自适应 ---
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+            material.uniforms.uSize.value = 4.0 * window.devicePixelRatio;
+        });
+
+        // --- 启动 ---
+        document.getElementById('loader').style.opacity = 0;
+        setTimeout(() => document.getElementById('loader').remove(), 1000);
+        animate();
+
+    </script>
+</body>
+</html>
